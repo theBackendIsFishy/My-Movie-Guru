@@ -1,346 +1,298 @@
+# app.py
+from flask import Flask, render_template, request, redirect, url_for, flash
 import pickle
-import streamlit as st
 import requests
+import pandas as pd
+import os
 
-import json 
-from streamlit_lottie import st_lottie 
-import streamlit.components.v1 as components
+app = Flask(__name__)
+app.secret_key = "supersecretkey"  # change in production!
 
-st.set_page_config(
-    page_title="🎬 My Movie Guru",
-    page_icon="🍿",
-    layout="wide"
-    )
-st.markdown("""
-    <style>
-        
-        .st-emotion-cache-z5fcl4 {
-            width: 100%;
-            padding: 2rem 5rem 10rem!important;
-            min-width: auto;
-            max-width: initial;
-        }
-         p>code{
-              color:green;
-              font-weight:bold;
-              font-size:18px;
-          }         
-        div.st-emotion-cache-1v0mbdj img:hover{
-            cursor:pointer;
-            transform:scale(1.1);
-           }
-        h2#movies-recommendation-system{
-            text-align:center;
-            color:cyan !important;
-            font-size:42px;
-            border:3px solid red;
-            border-radius:20px;
-        }
-        h2#movies-recommendation-system .st-emotion-cache-10trblm{
-            text-shadow:2px -2px  red !important;
-        }
+# -----------------------
+# Configuration
+# -----------------------
+TMDB_API_KEY = "8265bd1679663a7ea12ac168da84d2e8"  # <-- replace with your TMDB API key
+TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 
-        .st-emotion-cache-1y4p8pa{
-            padding:2rem 0.5rem ;
-        }
-       
-       
+# -----------------------
+# Load persisted data
+# -----------------------
+# movie_list.pkl expected to be a pandas DataFrame with at least: title, movie_id, (optionally) genres, release_year, vote_average
+# similarity.pkl expected to be a square matrix / list of lists where index corresponds to DataFrame index
+try:
+    movies = pickle.load(open("movie_list.pkl", "rb"))
+    if not isinstance(movies, pd.DataFrame):
+        # try converting if stored as list/dict
+        movies = pd.DataFrame(movies)
+except Exception as e:
+    print("Error loading movie_list.pkl:", e)
+    movies = pd.DataFrame(columns=["title", "movie_id"])
 
-        
-            
-    </style>
+try:
+    similarity = pickle.load(open("similarity.pkl", "rb"))
+except Exception as e:
+    print("Warning: similarity.pkl couldn't be loaded or is missing. Movie-to-movie recommendations will not work.")
+    similarity = None
 
-""", unsafe_allow_html=True)
+# Helper to safely get numeric release year if available in dataset
+def safe_year(val):
+    try:
+        return int(val)
+    except:
+        return None
 
+# -----------------------
+# TMDB helpers
+# -----------------------
 def fetch_poster(movie_id):
-    url = "https://api.themoviedb.org/3/movie/{}?api_key=8265bd1679663a7ea12ac168da84d2e8&language=en-US".format(movie_id)
-    data = requests.get(url)
-    data = data.json()
-    vote_average=data['vote_average']
-    poster_path = data['poster_path']
-    overview = data['overview']
-    runtime = data['runtime']
-    genres = data['genres']
-    adult = data['adult']
-    full_path = "https://image.tmdb.org/t/p/w500/" + poster_path
-    return full_path,vote_average,overview,runtime,genres,adult
+    """Fetch poster path and extra metadata from TMDB by movie id."""
+    if not TMDB_API_KEY or not movie_id:
+        return "", None, "", None, None, False
+    try:
+        url = f"https://api.themoviedb.org/3/movie/{movie_id}"
+        params = {"api_key": TMDB_API_KEY, "language": "en-US"}
+        r = requests.get(url, params=params, timeout=5)
+        data = r.json()
+        poster_path = data.get("poster_path")
+        full_path = f"{TMDB_IMAGE_BASE}/{poster_path}" if poster_path else ""
+        vote_average = data.get("vote_average")
+        overview = data.get("overview")
+        runtime = data.get("runtime")
+        genres = data.get("genres")
+        adult = data.get("adult", False)
+        return full_path, vote_average, overview, runtime, genres, adult
+    except Exception as e:
+        # graceful fallback
+        return "", None, "", None, None, False
 
-# def fetch_vote(movie_id):
-#     url = "https://api.themoviedb.org/3/movie/{}?api_key=8265bd1679663a7ea12ac168da84d2e8&language=en-US".format(movie_id)
-#     data = requests.get(url)
-#     data = data.json()
-#     vote_average=data['vote_average']
-#     return vote_average
-def fetch_genres(genres):
-    print(genres)
-    l = len(genres)
-    s_str="| "
-    if l>=1:
-        for i in range(l):
-            print(genres[i]["name"])
-            s_str+=genres[i]["name"]+" | "
-    print(s_str)
-    return s_str
+def fetch_popular_movies(page=1):
+    """Fetch popular movies from TMDB (used on home page)."""
+    if not TMDB_API_KEY:
+        return []
+    try:
+        url = "https://api.themoviedb.org/3/movie/popular"
+        params = {"api_key": TMDB_API_KEY, "language": "en-US", "page": page}
+        r = requests.get(url, params=params, timeout=5)
+        data = r.json()
+        results = data.get("results", [])[:12]
+        popular = []
+        for it in results:
+            popular.append({
+                "title": it.get("title"),
+                "poster": f"{TMDB_IMAGE_BASE}/{it.get('poster_path')}" if it.get("poster_path") else "",
+                "id": it.get("id"),
+                "vote": it.get("vote_average"),
+                "release_date": it.get("release_date")
+            })
+        return popular
+    except Exception as e:
+        return []
 
-def recommend(movie):
-    index = movies[movies['title'] == movie].index[0]
-    distances = sorted(list(enumerate(similarity[index])), reverse=True, key=lambda x: x[1])
-    recommended_movie_names = []
-    recommended_movie_posters = []
-    recommended_vote = []
-    recommended_overview=[]
-    recommended_runtime=[]
-    recommended_genres=[]
-    recommended_adult=[]
-    for i in distances[1:11]:
-        # fetch the movie poster
-        
-        movie_id = movies.iloc[i[0]].movie_id
-        poster,vote,overview,runtime,genres,adult = fetch_poster(movie_id)
-        recommended_movie_posters.append(poster)
-        recommended_movie_names.append(movies.iloc[i[0]].title)
-        recommended_vote.append(vote)
-        recommended_overview.append(overview) 
-        recommended_runtime.append(runtime)
-        recommended_genres.append(genres)
-        recommended_adult.append(adult)
+# -----------------------
+# Recommendation Model 1: by selected movie (existing model)
+# -----------------------
+def recommend_by_movie(movie_title, top_n=10):
+    """
+    Uses similarity matrix to recommend movies related to movie_title.
+    Returns list of dicts with movie metadata.
+    """
+    if similarity is None:
+        return []
 
-    return recommended_movie_names,recommended_movie_posters,recommended_vote,recommended_overview,recommended_runtime,recommended_genres, recommended_adult
+    if movie_title not in movies['title'].values:
+        return []
 
+    try:
+        index = int(movies[movies['title'] == movie_title].index[0])
+    except Exception:
+        return []
 
-col3,col1, col2= st.columns([0.25,0.15,0.8],gap="large")
+    distances = list(enumerate(similarity[index]))
+    distances = sorted(distances, key=lambda x: x[1], reverse=True)
+    recommendations = []
+    count = 0
+    for idx, score in distances:
+        if idx == index:
+            continue
+        if count >= top_n:
+            break
+        row = movies.iloc[idx]
+        movie_id = row.get("movie_id")
+        poster, vote, overview, runtime, genres, adult = fetch_poster(movie_id)
+        recommendations.append({
+            "title": row.get("title"),
+            "poster": poster,
+            "vote": vote if vote else row.get("vote_average"),
+            "overview": overview,
+            "runtime": runtime,
+            "genres": ", ".join([g['name'] for g in (genres or [])]) if genres else row.get("genres", ""),
+            "adult": adult,
+            "tmdb_id": movie_id
+        })
+        count += 1
+    return recommendations
 
-with col1:
-     
-    path = "logo.json"
-    with open(path,"r") as file: 
-        url = json.load(file) 
+# -----------------------
+# Recommendation Model 2: by filters (stub / simple filter fallback)
+# -----------------------
+def recommend_by_filters(year=None, genres=None, min_rating=None, top_n=10):
+    """
+    This function is a placeholder for your second model. Right now it performs dataframe filtering:
+    - year: exact year or None
+    - genres: list of genre names (strings)
+    - min_rating: numeric threshold
+    It returns matching rows (best-effort).
+    Once you train/plug in a proper model, replace the internals while keeping the API consistent.
+    """
+    df = movies.copy()
+    # Ensure columns exist
+    if df.empty:
+        return []
 
+    # Normalize possible columns
+    if "release_year" in df.columns:
+        df["year"] = pd.to_numeric(df["release_year"], errors="coerce")
+    elif "release_date" in df.columns:
+        df["year"] = pd.to_datetime(df["release_date"], errors="coerce").dt.year
+    else:
+        df["year"] = pd.NA
 
-    st_lottie(url, 
-        reverse=True, 
-        height=140, 
-        width=140, 
-        speed=1, 
-        loop=True, 
-        quality='high', 
-        key='Movie'
-    )
+    if "vote_average" not in df.columns and "rating" in df.columns:
+        df["vote_average"] = df["rating"]
 
-      
+    # Filter year
+    if year:
+        try:
+            year = int(year)
+            df = df[df["year"] == year]
+        except:
+            pass
 
-with col2:
-    st.title('🍿🎬 My Movie :red[_Guru_] 🎓')
+    # Filter rating
+    if min_rating:
+        try:
+            mr = float(min_rating)
+            if "vote_average" in df.columns:
+                df = df[pd.to_numeric(df["vote_average"], errors="coerce") >= mr]
+        except:
+            pass
 
-    st.subheader('Smart Picks, Endless Flicks! 🎥')
-    st.markdown("<h5>🎬 Discover your next favorite movie!</h5>",unsafe_allow_html=True)
-    st.subheader("",divider="red")
-movies = pickle.load(open('movie_list.pkl','rb'))
-similarity = pickle.load(open('similarity.pkl','rb'))
+    # Filter genres (assuming df['genres'] might be list-like or string containing names)
+    if genres:
+        genres = [g.strip().lower() for g in genres if g and g.strip()]
+        if not df.empty:
+            def has_genres(cell):
+                if pd.isna(cell):
+                    return False
+                # if cell is list of dicts (from TMDB) or list of strings
+                if isinstance(cell, (list, tuple)):
+                    for it in cell:
+                        if isinstance(it, dict) and "name" in it:
+                            if it["name"].lower() in genres:
+                                return True
+                        elif isinstance(it, str):
+                            if it.lower() in genres:
+                                return True
+                    return False
+                # if cell is CSV string
+                text = str(cell).lower()
+                return any(g in text for g in genres)
+            df = df[df["genres"].apply(has_genres)]
 
-movie_list = movies['title'].values
-st.markdown("<h5 styple='margin-top:20px;!important'>Type or select a film to find similar must-watch picks! 🍿✨</h5>",unsafe_allow_html=True)
-selected_movie = st.selectbox(
-    "",
-    movie_list
-)
+    # Sort by rating if available
+    if "vote_average" in df.columns:
+        df = df.sort_values(by="vote_average", ascending=False)
 
-# hero = st.empty()
-# with hero.container():
-#     path = "hero.json"
-#     with open(path,"r") as file: 
-#         url = json.load(file) 
+    # Limit top_n
+    df = df.head(top_n)
 
+    # Build results with TMDB extra metadata
+    results = []
+    for _, row in df.iterrows():
+        movie_id = row.get("movie_id")
+        poster, vote, overview, runtime, genres_tmdb, adult = fetch_poster(movie_id)
+        results.append({
+            "title": row.get("title"),
+            "poster": poster,
+            "vote": vote if vote else row.get("vote_average"),
+            "overview": overview,
+            "runtime": runtime,
+            "genres": ", ".join([g['name'] for g in (genres_tmdb or [])]) if genres_tmdb else row.get("genres", ""),
+            "adult": adult,
+            "tmdb_id": movie_id
+        })
 
-#     st_lottie(url, 
-#         reverse=True, 
-#         height=540, 
-#         width=540, 
-#         speed=1, 
-#         loop=True, 
-#         quality='high', 
-#         key='hero'
-#     )
+    return results
 
-if st.button('Show Recommendation'):
-    col1,col2,col3 = st.columns([0.33,0.30,0.15],gap="medium")
-    with col2:
-        p = st.empty()
-        with p.container():
-            path = "movie_loading.json"
-            with open(path,"r") as file: 
-                url = json.load(file) 
+# -----------------------
+# Flask routes
+# -----------------------
+@app.route("/", methods=["GET", "POST"])
+def index():
+    movie_list = movies['title'].values if not movies.empty else []
+    popular = fetch_popular_movies(page=1)  # show trending / popular on home
+    if request.method == "POST":
+        # two different forms: simple search form and filter form
+        if request.form.get("action") == "search_movie":
+            selected = request.form.get("movie_name")
+            if not selected:
+                flash("Please select a movie", "warning")
+                return redirect(url_for("index"))
+            return redirect(url_for("recommendations", by="movie", q=selected))
+        elif request.form.get("action") == "filter_search":
+            # collect filters
+            year = request.form.get("year") or None
+            genres = request.form.getlist("genres") or None
+            min_rating = request.form.get("min_rating") or None
+            # we'll redirect to recommendations page with query parameters
+            # pass genres as comma-separated string
+            genres_str = ",".join(genres) if genres else ""
+            return redirect(url_for("recommendations", by="filters", year=year, genres=genres_str, rating=min_rating))
+    return render_template("index.html", movie_list=movie_list, popular=popular)
 
+@app.route("/recommendations")
+def recommendations():
+    """
+    Query params:
+      by=movie&q=movie_title
+      by=filters&year=YYYY&genres=G1,G2&rating=7.5
+    """
+    by = request.args.get("by", "movie")
+    results = []
+    context = {}
+    if by == "movie":
+        q = request.args.get("q", "")
+        context["mode"] = "movie"
+        context["query"] = q
+        results = recommend_by_movie(q, top_n=10)
+        if not results:
+            flash("No recommendations available for the selected movie.", "info")
+    elif by == "filters":
+        year = request.args.get("year") or None
+        genres = request.args.get("genres") or ""
+        genres_list = [g for g in genres.split(",") if g.strip()] if genres else []
+        rating = request.args.get("rating") or None
+        context["mode"] = "filters"
+        context["query"] = {"year": year, "genres": genres_list, "rating": rating}
+        results = recommend_by_filters(year=year, genres=genres_list, min_rating=rating, top_n=10)
+        if not results:
+            flash("No results from filter search. This feature is a placeholder and will be improved when the second model is integrated.", "info")
+    else:
+        flash("Unknown recommendation mode.", "danger")
+    # Also show popular on recommendations page for continuity
+    popular = fetch_popular_movies(page=1)
+    return render_template("recommendations.html", recommendations=results, context=context, popular=popular)
 
-            st_lottie(url, 
-                reverse=True, 
-                height=240, 
-                width=240, 
-                speed=1, 
-                loop=True, 
-                quality='high', 
-                key='loading'
-            )
+@app.route("/about")
+def about():
+    return render_template("about.html")
+
+# Simple health route
+@app.route("/ping")
+def ping():
+    return "pong"
+
+if __name__ == "__main__":
+    # auto-detect host/port in development
     
-    recommended_movie_names,recommended_movie_posters,recommended_votes,recommended_overview,recommended_runtime,recommended_genres, recommended_adult = recommend(selected_movie)
-    p.empty()
-    st.subheader("",divider="red")
-    #col1, col2, col3, col4, col5 = st.columns(5)
-    cols1 = st.columns(5)    
-    st.subheader("",divider="red")
-    for i in range(5):
-        
-        if i<5 and i>=0 :
-            with cols1[i]:
-                
-                #st.write(":red[**Movie**] "+recommended_movie_names[0])                    
-                st.image(recommended_movie_posters[i])
-                st.markdown(f"<p style='font-size:18px;overflow-x: auto;white-space: nowrap;'><strong>Movie :</strong> {recommended_movie_names[i]}</p>", unsafe_allow_html=True)
-                st.write(":black[**Genres:**]",fetch_genres(recommended_genres[i]))
-                st.write("**Duration:**",recommended_runtime[i]," Min",)
-                st.write("**Rating:** ⭐ {:.1f}/10".format(recommended_votes[i]))
-                st.markdown("<br>",unsafe_allow_html=True)
-                
-    cols2 = st.columns(5)
-    st.subheader("",divider="red")
-    for i in range(5,10):
-        
-        if i<10 and i>=5 :
-            with cols2[i-5]:
-                
-                #st.write(":red[**Movie**] "+recommended_movie_names[0])                      
-                st.image(recommended_movie_posters[i])
-                st.markdown(f"<p style='font-size:18px;overflow-x: auto;white-space: nowrap;'><strong>Movie :</strong> {recommended_movie_names[i]}</p>", unsafe_allow_html=True)
-                st.write(":black[**Genres:**]",fetch_genres(recommended_genres[i]))
-                st.write("**Duration:**",recommended_runtime[i]," Min")
-                st.write("**Rating:** ⭐ {:.1f}/10".format(recommended_votes[i]))   
-                st.markdown("<br>",unsafe_allow_html=True)
-                 
-    # with col2:
-    #     # st.text(recommended_movie_names[1])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[1]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[1])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[1]))
-
-    # with col3:
-    #     # st.text(recommended_movie_names[2])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[2]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[2])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[2]))
-    # with col4:
-    #     # st.text(recommended_movie_names[3])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[3]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[3])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[3]))
-    # with col5:
-    #     # st.text(recommended_movie_names[4])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[4]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[4])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[4]))
-
-    # # st.markdown("""<hr style="margin:0;">""", unsafe_allow_html=True)
-    # st.subheader("",divider="red")
-    # col6, col7, col8, col9, col10 = st.columns(5)
-    
-    # with col6:
-    #     # st.text(recommended_movie_names[5])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[5]}</p>", unsafe_allow_html=True)        
-    #     st.image(recommended_movie_posters[5])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[5]))
-    # with col7:
-    #     # st.text(recommended_movie_names[6])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[6]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[6])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[6]))
-
-    # with col8:
-    #     # st.text(recommended_movie_names[7])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[7]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[7])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[7]))
-    # with col9:
-    #     # st.text(recommended_movie_names[8])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[8]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[8])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[8]))
-    # with col10:
-    #     # st.text(recommended_movie_names[9])
-    #     st.markdown(f"<p style='font-size:16px;overflow-x: auto;white-space: nowrap;'>{recommended_movie_names[9]}</p>", unsafe_allow_html=True)
-    #     st.image(recommended_movie_posters[9])
-    #     st.text("Rating: ⭐ {:.1f}/10".format(recommended_votes[9]))
-    # st.subheader("",divider="red")
-    
-        
-else:
-    col1,col2,col3 = st.columns([0.30,0.50,0.15],gap="medium")
-    with col2:
-        hero = st.empty()
-        with hero.container():
-            path = "hero.json"
-            with open(path,"r") as file: 
-                url = json.load(file) 
-
-            st_lottie(url, 
-                reverse=True, 
-                height=540, 
-                width=540, 
-                speed=1, 
-                loop=True, 
-                quality='high', 
-                key='hero2',
-            )
-       
-
-st.markdown("""
-     
-    <p><strong>Devloped By Himanshu</strong></p>
-    
-    <p>Follow me on <img href="insta.png" style="width=28px"></p>
-    </div>
-
-""",unsafe_allow_html=True)
-st.image("insta.png",width=28)
-
-
-
-
-
-link_url = "https://www.instagram.com/himanshu_77_mahor/"
-st.markdown(f'<a href="{link_url}">Click here for follow </a><hr>', unsafe_allow_html=True)
-
-
-
-# import streamlit as st
-# import streamlit_lottie
-
-# with st.echo():
-#     st.lottie("movie.json")
-
-    
-# import time
-# import requests
-# import json
-# import streamlit as st
-# from streamlit_lottie import st_lottie
-# from streamlit_lottie import st_lottie_spinner
-
-
-# def load_lottieurl(url: str):
-#     r = requests.get(url)
-#     if r.status_code != 200:
-#         return None
-#     return r.json()
-
-
-# lottie_url_hello = "movie.json"
-
-# lottie_hello = "movie.json"
-
-# st_lottie(lottie_hello, key="hello")
-
-
-
-
-
-
-
+    app.run(debug=True)

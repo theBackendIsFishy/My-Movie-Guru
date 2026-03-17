@@ -1,0 +1,129 @@
+/* static/style.css */
+
+/* Basic theme & Netflix-like accent */
+:root {
+  --bg-dark: #141414;
+  --panel: #1b1b1b;
+  --accent: #e50914;
+  --muted: #bdbdbd;
+}
+
+body {
+  background: var(--bg-dark);
+  color: #fff;
+  font-family: "Poppins", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+}
+
+/* Navbar adjustments */
+.navbar {
+  background: rgba(0,0,0,0.8) !important;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.app-name {
+  color: white;
+  margin: 0;
+}
+
+/* Generic card dark */
+.card-dark {
+  background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+  border: none;
+  color: #eee;
+}
+
+/* Hero */
+.hero {
+  background-image: url('https://images.thedirect.com/media/article_full/marvel-posters-ranked.jpg');
+  background-size: cover;
+  background-position: center;
+  border-radius: 10px;
+  position: relative;
+}
+.hero-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(20,20,20,0.85), rgba(20,20,20,0.6));
+  border-radius: 10px;
+  z-index: 0;
+}
+.hero .hero-content {
+  position: relative;
+  z-index: 2;
+  color: #fff;
+}
+
+/* Buttons */
+.btn-danger {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.btn-danger:hover {
+  background: #b00610;
+  border-color: #b00610;
+}
+
+/* Movie card style */
+.movie-card-popular img, .card img {
+  height: auto;
+  
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+/* small vertical spacing for cards */
+.card-body {
+  padding: 8px;
+}
+
+/* Footer links */
+.footer-link {
+  color: #ddd;
+  text-decoration: none;
+}
+.footer-link:hover {
+  color: #fff;
+}
+
+/* Switch (theme toggle) */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 48px;
+  height: 24px;
+}
+.switch input { display:none; }
+.slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  background: #555;
+  transition: 0.25s;
+}
+.slider:before {
+  content: "";
+  position: absolute;
+  height: 18px; width: 18px;
+  left: 3px; top: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: 0.25s;
+}
+.switch input:checked + .slider {
+  background: var(--accent);
+}
+.switch input:checked + .slider:before {
+  transform: translateX(24px);
+}
+
+/* Light theme overrides */
+body.light-theme {
+  background: #fafafa;
+  color: #111;
+}
+body.light-theme .navbar { background: rgba(255,255,255,0.95) !important; }
+body.light-theme .card-dark { background: #fff; color: #111; }
+
+/* responsive tweaks */
+@media (max-width: 768px) {
+  .movie-card-popular img, .card img { height: 160px; }
+}

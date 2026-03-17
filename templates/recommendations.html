@@ -1,0 +1,63 @@
+<!-- templates/recommendations.html -->
+{% extends "layout.html" %}
+{% block content %}
+<div class="mb-4">
+  <div class="d-flex justify-content-between align-items-center">
+    {% if context.mode == 'movie' %}
+      <h2 class="text-light">Recommendations for "<small class="text-danger">{{ context.query }}</small>"</h2>
+    {% else %}
+      <h2 class="text-light">Filter-based Recommendations</h2>
+      <small class="text-muted">Filters: Year {{ context.query.year or 'Any' }}, Genres {{ context.query.genres or 'Any' }}, Min Rating {{ context.query.rating or 'Any' }}</small>
+    {% endif %}
+    <a href="{{ url_for('index') }}" class="btn btn-outline-light">⟵ Back to Home</a>
+  </div>
+</div>
+
+<!-- Recommendations Row -->
+<div class="row g-3">
+  {% if recommendations %}
+    {% for m in recommendations %}
+      <div class="col-3 col-md-3">
+        <div class="card card-dark h-100">
+          <img src="{{ m.poster }}" class="card-img-top" alt="{{ m.title }}">
+          <div class="card-body">
+            <h6 class="card-title">{{ m.title }}</h6>
+            <p class="mb-1"><small>⭐ {{ m.vote }}</small></p>
+            <p class="mb-1"><small>{{ m.genres }}</small></p>
+            <!-- Use this link as input to movie-based recommender if desired -->
+            <form method="GET" action="{{ url_for('recommendations') }}">
+              <input type="hidden" name="by" value="movie">
+              <input type="hidden" name="q" value="{{ m.title }}">
+              <button type="submit" class="btn btn-sm btn-danger">Recommend more like this</button>
+            </form>
+          </div>
+        </div>
+        
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="col-12">
+      <div class="card card-dark p-4">
+        <p class="mb-0">No recommendations to display. Try a different movie or use the filters.</p>
+      </div>
+    </div>
+  {% endif %}
+</div>
+
+<!-- Popular strip at bottom -->
+<section class="mt-4">
+  <h4 class="text-light">Trending (you might like)</h4>
+  <div class="d-flex overflow-auto gap-3 py-2">
+    {% for p in popular %}
+      <div class="card card-dark movie-card-popular" style="min-width:140px;">
+        <img src="{{ p.poster }}" class="card-img-top" alt="{{ p.title }}">
+        <div class="card-body p-2">
+          <h6 class="card-title mb-1">{{ p.title }}</h6>
+          <small class="text-muted">⭐ {{ p.vote }}</small>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+{% endblock %}
